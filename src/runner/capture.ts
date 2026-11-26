@@ -6,6 +6,7 @@ import type { ScenarioProof, StepProof } from "../manifest"
 import { writeChapters } from "./chapters"
 import type { Configuration } from "./config"
 import { combineErrors, diagnostic } from "./errors"
+import { awaitFirstFrame } from "./first-frame"
 import { renderFrame } from "./render"
 import type { Scenario } from "./types"
 
@@ -49,20 +50,24 @@ export const captureScenario = async (
       })
       cleanups.push(() => page.screencast.stop())
 
-      let timer: ReturnType<typeof setTimeout> | undefined
+      // The blank page's default background, flipped to near-white and back,
+      // is a pixel change that touches neither its DOM nor the app.
+      const session = await context.newCDPSession(page)
 
       try {
-        origin = await Promise.race([
+        origin = await awaitFirstFrame(
           firstFrame,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new Error("No recording frame received")),
-              config.timeout,
-            )
-          }),
-        ])
+          (count) =>
+            session.send(
+              "Emulation.setDefaultBackgroundColorOverride",
+              count % 2 === 1 ? { color: { r: 254, g: 254, b: 254, a: 1 } } : {},
+            ),
+          { timeout: config.timeout, interval: 250 },
+        )
+
+        await session.send("Emulation.setDefaultBackgroundColorOverride", {})
       } finally {
-        clearTimeout(timer)
+        await session.detach()
       }
 
       // Highlight each click, fill and key press and pause before it lands,

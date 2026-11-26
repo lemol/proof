@@ -157,7 +157,10 @@ so it spans the card, the action and the held result; the step's capture
 offset falls within it. Escape cue text, use
 valid positive cue durations, and preserve ordering for very fast actions.
 Calibrate offsets to the recording's first frame, not the browser's fixed
-wall clock. Integration tests must check actual recording alignment;
+wall clock. Chromium can drop the capture it makes when a screencast starts
+(under load, with software compositing), and the idle blank page never paints
+again, so the first-frame wait repaints the page's default background every
+250 ms until a frame arrives, within `timeout`. Integration tests must check actual recording alignment;
 subtracting two arbitrary host timestamps is insufficient proof.
 
 A scenario is failed exactly when a recorded step failed. Its final step
