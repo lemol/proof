@@ -14,7 +14,7 @@ Source releases use `proof@<version>` tags, starting with `proof@0.1.0`.
 There is no package registry publication. Install a released tag with Bun:
 
 ```sh
-bun add 'git+https://github.com/lemol/proof.git#proof@0.3.0'
+bun add 'git+https://github.com/lemol/proof.git#proof@0.4.0'
 bun add effect@4.0.0 playwright@1.64.0
 ```
 
