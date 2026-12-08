@@ -83,11 +83,12 @@ test("rejects a blank Chromium switch", () => {
 test("paces the recording for a person to follow, and each part can be turned off", () => {
   const options = { launch, scenarios, directory: "/out", scenarioIds: ["a"] }
 
-  expect(configure(options, {}).pace).toEqual({ chapter: 1500, action: 1000, hold: 1500 })
-  expect(configure({ ...options, pace: { hold: 0 } }, {}).pace).toEqual({
-    chapter: 1500,
-    action: 1000,
+  expect(configure(options, {}).pace).toEqual({ chapter: 800, action: 800, hold: 1000, key: 60 })
+  expect(configure({ ...options, pace: { hold: 0, key: 0 } }, {}).pace).toEqual({
+    chapter: 800,
+    action: 800,
     hold: 0,
+    key: 0,
   })
 })
 
@@ -107,4 +108,5 @@ test("rejects negative or fractional pacing", () => {
 
   expect(() => configure({ ...options, pace: { chapter: -1 } }, {})).toThrow()
   expect(() => configure({ ...options, pace: { hold: 0.5 } }, {})).toThrow()
+  expect(() => configure({ ...options, pace: { key: -1 } }, {})).toThrow()
 })

@@ -19,6 +19,7 @@ import type { RunOptions, RunResult } from "./types"
 
 export type { Action, App, RunOptions, RunResult, Scenario } from "./types"
 export { ProofError } from "./errors"
+export { typeInto } from "./typing"
 
 const attempt = <A>(stage: string, run: () => Promise<A>) =>
   Effect.tryPromise({

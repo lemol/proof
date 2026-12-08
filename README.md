@@ -15,10 +15,10 @@ There is no package registry publication. Install a released tag with Bun:
 
 ```sh
 bun add 'git+https://github.com/lemol/proof.git#proof@0.1.0'
-bun add effect@4.0.0 playwright@1.59.0
+bun add effect@4.0.0 playwright@1.64.0
 ```
 
-Requires Bun ≥1.4.2, Effect exactly 4.0.0 and Playwright ≥1.59.0, <2.
+Requires Bun ≥1.4.2, Effect exactly 4.0.0 and Playwright ≥1.64.0, <2.
 Playwright is a peer; projects use their own installed version. Screenshot
 conversion uses sharp's native binaries on its supported platforms.
 
@@ -110,7 +110,7 @@ After closing the scenarios' contexts and the app, proof gives `browser.close()`
 checks whether the browser exited: it reads the exit state of the child process
 Playwright launched, captured while connected, and never kills a browser whose
 child has reported its exit. Only when that handle is unavailable (Playwright's
-internal `toImpl` path, verified on 1.59) does it fall back to probing the
+internal `toImpl` path, verified on 1.64) does it fall back to probing the
 browser's pid; that fallback cannot tell the browser from an unrelated process
 that the OS gave the same pid during the wait, so it may `SIGKILL` that process
 or its group. An exited browser counts as released. A live browser
@@ -127,7 +127,7 @@ launched and no manifest published.
 This bounds browser release, not arbitrary project callbacks or capture.
 Cutting release short may leave Playwright's temporary profile directory behind.
 After confirming browser exit, proof also drops leftover local stdio handles
-through Playwright's internal `toImpl` connection (verified on 1.59), best-effort
+through Playwright's internal `toImpl` connection (verified on 1.64), best-effort
 if that internal layout changes. This prevents inherited pipes from keeping the
 proof command alive; it does not kill unrelated updater/crash-handler processes.
 It never retries a scenario or changes its outcome.
@@ -155,9 +155,54 @@ without importing any of these exports.
 | `deviceScaleFactor`, `colorScheme` | Defaults `1`, `light` |
 | `timeout` | Playwright operation/navigation timeout in milliseconds, default `10000` |
 | `closeTimeout` | Browser close deadline in milliseconds, default `30000`; a live browser is then killed, with another `closeTimeout` to confirm its exit |
-| `pace` | Recording pace in milliseconds, so a person can follow the video: `chapter` shows the action's name and `expected` before it runs, `action` highlights each click, fill or key press and pauses before it lands, `hold` keeps each step's captured state on screen. Defaults `{ chapter: 1500, action: 1000, hold: 1500 }`; `0` turns a part off. Scenarios without video are not paced |
+| `pace` | Recording pace in milliseconds, so a person can follow the video: `chapter` is the time to read a step's caption before its action runs, `action` is the time the cursor travels to each click, fill or key press before it lands, `hold` keeps each step's captured state on screen, `key` separates the characters `typeInto` types. Defaults `{ chapter: 800, action: 800, hold: 1000, key: 60 }`; `0` turns a part off. Scenarios without video are not paced |
 | Scenario `masks` | CSS selectors masked in screenshots |
 | Scenario `video` | Defaults to `true`; `false` omits video and chapters |
+
+### A recording a person can follow
+
+The video is recorded at 30 frames per second and shows what the scenario does
+as it does it, in real time:
+
+- **Caption.** A step's name, its position (`2/4`) and its `expected` text sit
+  in the lower left corner while the step runs, and the page stays in view under
+  them. The caption then reports the outcome during the hold: `✓` for a passed
+  step, `✕` and the error for a failed one. The first step's read time is skipped
+  while the page is still blank.
+- **Cursor.** A mouse pointer travels to each click, hover or tap along an eased
+  path, for `pace.action` milliseconds, and rests where it landed between
+  actions, between steps and across navigations. The action's target is outlined
+  and Playwright's name for the action (`Click getByRole('button', …)`,
+  `Press Enter`) shows in the upper right corner; both fade out as it lands.
+- **Typing.** `locator.fill` sets a value in one step, so its text appears from
+  nowhere. `typeInto(locator, text)` replaces a field's content the way a person
+  does: it clicks the field, so the cursor travels to it, selects what the field
+  holds and types the text one character at a time, `pace.key` milliseconds
+  apart. Empty text clears the field. It sends the app the same events in a
+  scenario without video, with no delay.
+
+```ts
+import { typeInto, type Action } from "@lemol/proof"
+
+const rename: Action = {
+  name: "rename",
+  expected: "The task has its new title",
+  run: async (page) => {
+    await typeInto(page.getByLabel("Title"), "Write the release notes")
+    await page.getByRole("button", { name: "Save" }).click()
+    await page.getByRole("heading", { name: "Write the release notes" }).waitFor()
+  },
+}
+```
+
+All of this is drawn over the page for the recording only. Before a step's
+screenshot proof clears it, so a screenshot shows the app and nothing else; the
+cursor and the caption return for the hold. Putting the cursor back between
+steps uses Playwright's internal `toImpl` connection (verified on 1.64 and
+1.65), best effort: if that layout changes, the cursor is absent from the video
+from a step's screenshot until the next pointer action, and nothing else
+changes. Playwright draws these decorations with inline styles, which a page's
+strict `style-src` policy can block.
 
 Screenshots disable animations, hide carets and use CSS pixel resolution. Actions
 own readiness waits and fixture data; fixed browser time cannot make a live server,
@@ -227,7 +272,7 @@ the same rounding. `video` and `chapters` are either both present or both absent
 
 Each chapter is named after an action. Its cue starts where the previous one
 ends (zero for the first) and ends after this step's `pace.hold`: it spans the
-chapter card, the action and its captured state held on screen, and this step's
+caption's read time, the action and its captured state held on screen, and this step's
 `at` falls within it. WebVTT text escapes `&`, `<` and `>` and flattens
 line breaks. Cue durations are at least one millisecond; coincident boundaries
 are advanced by one millisecond in the chapter file to retain valid cue ordering.

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { awaitFirstFrame } from "./first-frame"
+import { awaitFirstFrame, frameOrigin } from "./first-frame"
 
 // A screencast whose first capture was dropped: its frame comes only once the
 // page has been repainted.
@@ -59,4 +59,14 @@ test("a page that sends nothing even repainted still fails within the timeout", 
     ),
   ).rejects.toThrow("No recording frame received")
   expect(repaints.length).toBeGreaterThan(0)
+})
+
+test("the recording starts when its first frame was presented, not when it was delivered", () => {
+  // Delivered 120 ms after the browser presented it.
+  expect(frameOrigin(5000, 1_700_000_000_120, 1_700_000_000_000, 10_000)).toBe(4880)
+})
+
+test("a frame timestamp ahead of the clock, or implausibly old, is not trusted", () => {
+  expect(frameOrigin(5000, 1_700_000_000_000, 1_700_000_000_009, 10_000)).toBe(5000)
+  expect(frameOrigin(50_000, 1_700_000_060_000, 1_700_000_000_000, 10_000)).toBe(40_000)
 })

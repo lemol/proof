@@ -16,8 +16,8 @@ into this repo so a lone clone works. Use `bun:test`.
 | Package | Role |
 | --- | --- |
 | `effect`, exact `4.0.0`, peer + dev | Manifest schemas, typed infrastructure failures, scoped cleanup |
-| `playwright`, peer `>=1.59.0 <2`, exact `1.59.0` dev | Browser library, tracing, screencast and chapter overlays |
-| `sharp`, runtime dependency | Masked PNG capture to lossless WebP on Playwright 1.59 |
+| `playwright`, peer `>=1.64.0 <2`, exact `1.64.0` dev | Browser library, tracing, screencast, its cursor and overlays |
+| `sharp`, runtime dependency | Masked PNG capture to lossless WebP (see below) |
 | `@types/bun`, TypeScript, oxlint, `@stylistic/eslint-plugin`, dev | Same tooling family as the sibling libraries |
 
 Pin installed versions in this repository's own lockfile. Match sibling
@@ -30,17 +30,21 @@ but adds bespoke decoding and cleanup conventions; Effect-native project
 actions match internal composition but burden authors with a second API.
 Recommendation: Effect internals with ordinary async project actions.
 
-Playwright 1.59's published types expose screenshot `png | jpeg`, while
-`page.screencast.showChapter` is available. Conversion preserves the agreed
-minimum instead of assuming a newer screenshot API. `sharp` supports
-lossless WebP. Verify against the installed 1.59 types and a real browser.
+The Playwright floor is 1.64: it records at a chosen frame rate and draws
+a cursor that travels an eased path to each pointer action, rests there
+and survives navigations. The development pin is that floor, so CI checks
+the oldest supported version. Screenshots are still captured as PNG and
+converted with `sharp`, as agreed when the floor was 1.59, whose
+screenshots were `png | jpeg` only. Playwright 1.64 can write lossless
+WebP itself; replacing the conversion is a separate change, to be checked
+against the byte-for-byte repeatability the browser tests assert.
 
 ## Modules and API
 
 - `src/manifest`: pure v1 schema, inferred types, decoding and semantic
   checks. Imports only `effect`. Exports `@lemol/proof/manifest`.
 - `src/runner`: action/scenario definitions, browser discovery, capture,
-  chapters, output and orchestration. Imports `manifest`, Effect,
+  captions, the typing helper, chapters, output and orchestration. Imports `manifest`, Effect,
   Playwright, sharp and Bun/Node primitives. Exports
   `@lemol/proof/runner`; the package root re-exports the authoring API.
 - `test/`: module-boundary checks and real-browser integration tests.
@@ -105,7 +109,7 @@ After contexts and app cleanup, browser release has a `closeTimeout` deadline
 a live one receives SIGKILL (its Unix process group), with another `closeTimeout`
 to confirm exit, otherwise `browser cleanup` rejects without a manifest.
 This is independent of the capture timeout and never retries a scenario;
-cut-short release may leave temporary profiles behind. Playwright 1.59 waits
+cut-short release may leave temporary profiles behind. Playwright waits
 for the child's `close` event, including stdio EOF, even in its kill fallback:
 Chrome descendants holding inherited stdio can prevent that event after Chrome
 exits. Process liveness, rather than that event, decides a cut-short release.
@@ -114,11 +118,25 @@ local `toImpl` connection, best-effort if its layout changes, so inherited pipes
 do not keep the command's event loop alive.
 
 Before each action, open a trace group and, when video is enabled, show
-its chapter card (its name and `expected`) for `pace.chapter`; input
-actions are highlighted for `pace.action` before they land. After it
-resolves or throws, remove chapter overlays, capture the masked
-screenshot, record its position in the video, then hold that state on
-the recording for `pace.hold`, so a person can follow each step.
+its caption (its name, position and `expected`) in a corner of the
+recording for `pace.chapter`, with the page in view under it; a page that
+has not navigated yet is not waited on. A cursor travels to each input
+action for `pace.action` before it lands, and rests there. After the
+action resolves or throws, clear everything drawn for the recording
+(`page.hideHighlight()`: the caption, the cursor and the action marks
+live in the page), capture the masked screenshot and record its position
+in the video. Then put the cursor back, show the outcome in the caption
+and hold that state on the recording for `pace.hold`, so a person can
+follow each step. Playwright exposes no call that redraws its cursor
+before the next pointer action, so that one step goes through its
+internal `toImpl` connection: cosmetic, best effort, bounded by a
+second, and never a reason to fail a proof.
+
+`typeInto(locator, text)` is the visible counterpart of `locator.fill`:
+click the field, select its content, type one character every `pace.key`.
+The typing follows the click at once, with no second `pace.action` pause.
+It sends the same events without video, unpaced.
+
 Close trace groups even after failure. Finalize video and trace before
 publishing a manifest.
 
@@ -153,11 +171,12 @@ with the same units, and `video` and `chapters` are both absent.
 
 WebVTT chapter cues use action names in order. Each cue starts where the
 preceding one ends (zero for the first) and ends after this step's hold,
-so it spans the card, the action and the held result; the step's capture
+so it spans the caption, the action and the held result; the step's capture
 offset falls within it. Escape cue text, use
 valid positive cue durations, and preserve ordering for very fast actions.
-Calibrate offsets to the recording's first frame, not the browser's fixed
-wall clock. Chromium can drop the capture it makes when a screencast starts
+Calibrate offsets to when the recording's first frame was presented
+(`onFrame`'s `timestamp`, clamped so a wrong clock cannot move the origin
+forward or far back), not the browser's fixed wall clock. Chromium can drop the capture it makes when a screencast starts
 (under load, with software compositing), and the idle blank page never paints
 again, so the first-frame wait repaints the page's default background every
 250 ms until a frame arrives, within `timeout`. Integration tests must check actual recording alignment;
@@ -208,7 +227,7 @@ and its public contract review are complete.
 
 ## API references checked
 
-- [Playwright 1.59 types](https://raw.githubusercontent.com/microsoft/playwright/v1.59.0/packages/playwright-core/types/types.d.ts)
+- [Playwright 1.64 types](https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/types/types.d.ts)
 - [Screencast and chapter overlays](https://playwright.dev/docs/api/class-screencast)
 - [Trace groups](https://playwright.dev/docs/api/class-tracing#tracing-group)
 - [Fixed date with running timers](https://playwright.dev/docs/api/class-clock#clock-set-fixed-time)

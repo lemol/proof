@@ -51,3 +51,13 @@ export const awaitFirstFrame = async (
     for (const timer of timers) clearTimeout(timer)
   }
 }
+
+/**
+ * The recording's origin on the monotonic clock: when its first frame was
+ * presented, not when that frame reached this process. `timestamp` is the
+ * browser's wall-clock presentation time. Delivery can lag it under load;
+ * a timestamp ahead of the wall clock, or a lag past `limit`, is clamped
+ * rather than trusted.
+ */
+export const frameOrigin = (now: number, wall: number, timestamp: number, limit: number): number =>
+  now - Math.min(Math.max(wall - timestamp, 0), limit)

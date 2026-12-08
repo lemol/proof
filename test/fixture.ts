@@ -19,7 +19,10 @@ export const fixture = () => {
       #panel { width: 100%; height: 200px; background: rgb(200, 20, 20) }
       #dynamic { width: 300px; height: 40px }
       </style></head><body><div id="panel"></div><button id="change">Change</button>
-      <output id="date"></output><div id="dynamic"></div><script>
+      <output id="date"></output><div id="dynamic"></div><input id="name" value="old"><script>
+      document.querySelector('#name').oninput = (event) => {
+        event.target.dataset.inputs = String(Number(event.target.dataset.inputs ?? 0) + 1);
+      };
       document.querySelector('#date').textContent = new Date().toISOString();
       document.querySelector('#dynamic').textContent = String(Math.random());
       document.querySelector('#change').onclick = () => {

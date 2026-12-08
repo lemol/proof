@@ -3,12 +3,33 @@ import { join } from "node:path"
 import type { BrowserContext } from "playwright"
 import sharp from "sharp"
 import type { ScenarioProof, StepProof } from "../manifest"
+import { caption, type Caption } from "./caption"
 import { writeChapters } from "./chapters"
 import type { Configuration } from "./config"
+import { restoreCursor } from "./cursor"
 import { combineErrors, diagnostic } from "./errors"
-import { awaitFirstFrame } from "./first-frame"
+import { awaitFirstFrame, frameOrigin } from "./first-frame"
 import { renderFrame } from "./render"
 import type { Scenario } from "./types"
+import { setRecording } from "./typing"
+
+// Smooth enough for the cursor's travel, at a modest encoding cost.
+const FPS = 30
+
+// How the recording marks an input action: where it lands, the element it
+// targets and what Playwright calls it. All three fade out before it lands.
+const decorations = {
+  point:
+    "width: 28px; height: 28px; border-radius: 50%; background: rgba(255, 106, 0, .28); outline: 2px solid rgba(255, 106, 0, .8)",
+  highlight:
+    "outline: 2px solid rgba(10, 132, 255, .9); outline-offset: 2px; border-radius: 4px; background: rgba(10, 132, 255, .08)",
+  title: "font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 4px 8px",
+}
+
+const pause = (milliseconds: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, milliseconds)
+  })
 
 export const captureScenario = async (
   context: BrowserContext,
@@ -21,6 +42,8 @@ export const captureScenario = async (
   const cleanups: (() => Promise<void>)[] = []
   const steps: StepProof[] = []
   const cues: { action: string; end: number }[] = []
+  const recorded = scenario.video !== false
+  const captioned = recorded && config.pace.chapter > 0
   let primary: { error: unknown } | undefined
   let origin = performance.now()
 
@@ -31,7 +54,7 @@ export const captureScenario = async (
 
     await page.clock.setFixedTime(config.fixedTime)
 
-    if (scenario.video !== false) {
+    if (recorded) {
       let resolveFirst: (time: number) => void = () => {}
       let seenFirst = false
       const firstFrame = new Promise<number>((resolve) => {
@@ -41,10 +64,13 @@ export const captureScenario = async (
       await page.screencast.start({
         path: join(folder, "video.webm"),
         size: scenario.viewport ?? config.viewport,
-        onFrame: () => {
+        fps: FPS,
+        onFrame: (frame) => {
           if (!seenFirst) {
             seenFirst = true
-            resolveFirst(performance.now())
+            resolveFirst(
+              frameOrigin(performance.now(), Date.now(), frame.timestamp, config.timeout),
+            )
           }
         },
       })
@@ -70,11 +96,30 @@ export const captureScenario = async (
         await session.detach()
       }
 
-      // Highlight each click, fill and key press and pause before it lands,
-      // so a person watching sees where the action acts.
-      if (config.pace.action > 0) {
-        await page.screencast.showActions({ duration: config.pace.action })
-      }
+      // Before each click, fill and key press lands, a cursor travels to it
+      // and its target is marked, so a person watching sees where it acts.
+      const annotations = {
+        duration: config.pace.action,
+        cursor: "pointer",
+        style: decorations,
+      } as const
+
+      if (config.pace.action > 0) await page.screencast.showActions(annotations)
+
+      setRecording(page, {
+        key: config.pace.key,
+        unpaced: async (run) => {
+          if (config.pace.action === 0) return await run()
+
+          await page.screencast.showActions({ ...annotations, duration: 0 })
+
+          try {
+            return await run()
+          } finally {
+            await page.screencast.showActions(annotations)
+          }
+        },
+      })
     }
 
     // Start video first: tracing otherwise establishes an 800px screencast
@@ -82,19 +127,34 @@ export const captureScenario = async (
     await context.tracing.start({ screenshots: true, snapshots: true, sources: false })
     cleanups.push(() => context.tracing.stop({ path: join(folder, "trace.zip") }))
 
+    // One caption at a time; the next one is drawn before the last is removed.
+    let shown: { dispose: () => Promise<void> } | undefined
+
+    const show = async (step: Caption) => {
+      const next = await page.screencast.showOverlay(caption(step))
+
+      await shown?.dispose()
+      shown = next
+    }
+
     for (const [index, action] of scenario.actions.entries()) {
       await context.tracing.group(action.name)
 
       try {
-        if (scenario.video !== false) {
-          await page.screencast.showOverlays()
+        const step = {
+          ordinal: index + 1,
+          total: scenario.actions.length,
+          action: action.name,
+          ...(action.expected !== undefined ? { expected: action.expected } : {}),
+        }
 
-          if (config.pace.chapter > 0) {
-            await page.screencast.showChapter(action.name, {
-              duration: config.pace.chapter,
-              ...(action.expected !== undefined ? { description: action.expected } : {}),
-            })
-          }
+        // Name the step in a corner and give a person time to read it. The
+        // page stays in view: the action then plays under its caption. A
+        // page that has not navigated yet shows nothing worth the wait.
+        if (captioned) {
+          await show({ ...step, state: "running" })
+
+          if (page.url() !== "about:blank") await pause(config.pace.chapter)
         }
 
         let failure: { error: unknown } | undefined
@@ -105,7 +165,13 @@ export const captureScenario = async (
           failure = { error }
         }
 
-        if (scenario.video !== false) await page.screencast.hideOverlays()
+        // The caption, the cursor and the action marks are drawn in the page.
+        // Clear them all, so the screenshot shows the app and nothing else.
+        if (recorded) {
+          await shown?.dispose()
+          shown = undefined
+          await page.hideHighlight()
+        }
 
         const screenshot = `${prefix}/step-${String(index + 1).padStart(3, "0")}.webp`
         const png = await page.screenshot({
@@ -121,8 +187,7 @@ export const captureScenario = async (
 
         // The screenshot can finish before its state is delivered to the
         // recorder. Flush native renderer frames before closing the step.
-        // The recording origin is its first delivered frame; 1.59 does not
-        // expose individual frame timestamps to library callers.
+        // The recording origin is when its first frame was presented.
         await renderFrame(page, config.timeout)
 
         const at = Math.max(
@@ -139,10 +204,20 @@ export const captureScenario = async (
           ...(failure ? { error: diagnostic(failure.error) } : {}),
         })
 
-        // Hold the captured state on the recording so a person can read it
-        // before the next chapter; the step's chapter ends after the hold.
-        if (scenario.video !== false && config.pace.hold > 0) {
-          await new Promise((resolve) => setTimeout(resolve, config.pace.hold))
+        if (recorded) {
+          if (config.pace.action > 0) await restoreCursor(page, Math.min(config.timeout, 1000))
+
+          if (captioned) {
+            await show({
+              ...step,
+              state: failure ? "failed" : "passed",
+              ...(failure ? { error: diagnostic(failure.error) } : {}),
+            })
+          }
+
+          // Hold the captured state and its outcome on the recording, so a
+          // person can read them; the step's chapter ends after the hold.
+          if (config.pace.hold > 0) await pause(config.pace.hold)
         }
 
         cues.push({
@@ -171,15 +246,13 @@ export const captureScenario = async (
 
   combineErrors(primary, cleanupErrors)
 
-  if (scenario.video !== false) await writeFile(join(folder, "chapters.vtt"), writeChapters(cues))
+  if (recorded) await writeFile(join(folder, "chapters.vtt"), writeChapters(cues))
 
   return {
     id: scenario.id,
     outcome: steps.some((step) => step.outcome === "failed") ? "failed" : "passed",
     steps: steps as [StepProof, ...StepProof[]],
     trace: `${prefix}/trace.zip`,
-    ...(scenario.video !== false
-      ? { video: `${prefix}/video.webm`, chapters: `${prefix}/chapters.vtt` }
-      : {}),
+    ...(recorded ? { video: `${prefix}/video.webm`, chapters: `${prefix}/chapters.vtt` } : {}),
   }
 }

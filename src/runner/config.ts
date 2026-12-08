@@ -10,7 +10,12 @@ const Viewport = Schema.Struct({
   height: Schema.Int.check(Schema.isGreaterThan(0)),
 })
 
-const Pace = Schema.Struct({ chapter: Milliseconds, action: Milliseconds, hold: Milliseconds })
+const Pace = Schema.Struct({
+  chapter: Milliseconds,
+  action: Milliseconds,
+  hold: Milliseconds,
+  key: Milliseconds,
+})
 
 const Definitions = Schema.Array(
   Schema.Struct({
@@ -90,9 +95,10 @@ export const configure = (
     timeout: Schema.decodeUnknownSync(Positive)(options.timeout ?? 10_000),
     closeTimeout: Schema.decodeUnknownSync(Positive)(options.closeTimeout ?? 30_000),
     pace: Schema.decodeUnknownSync(Pace)({
-      chapter: 1500,
-      action: 1000,
-      hold: 1500,
+      chapter: 800,
+      action: 800,
+      hold: 1000,
+      key: 60,
       ...options.pace,
     }),
   }

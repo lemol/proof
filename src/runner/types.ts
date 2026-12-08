@@ -40,6 +40,7 @@ export interface RunOptions {
     readonly chapter?: number
     readonly action?: number
     readonly hold?: number
+    readonly key?: number
   }
 }
 

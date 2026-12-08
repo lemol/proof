@@ -4,7 +4,7 @@ import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "playwright"
 import sharp from "sharp"
-import { run, type RunOptions, type Scenario } from "../src"
+import { run, typeInto, type RunOptions, type Scenario } from "../src"
 import { decodeManifest } from "../src/manifest"
 import { resolveExecutable } from "../src/runner/browser"
 import { fixture, temporary } from "./fixture"
@@ -207,7 +207,7 @@ const scenario: Scenario = {
 }
 
 // Short enough to keep the tier quick, long enough to measure.
-const pace = { chapter: 300, action: 300, hold: 600 }
+const pace = { chapter: 300, action: 300, hold: 600, key: 100 }
 
 const command = async (args: string[], env: Record<string, string | undefined> = {}) => {
   const child = Bun.spawn(args, { env: { ...Bun.env, ...env }, stdout: "pipe", stderr: "pipe" })
@@ -218,6 +218,36 @@ const command = async (args: string[], env: Record<string, string | undefined> =
   ])
 
   return { stdout: Buffer.from(stdout), stderr, exitCode }
+}
+
+// One pixel of the recording, as [red, green, blue].
+const videoPixel = async (video: string, seconds: number, left: number, top: number) => {
+  const frame = await command([
+    "ffmpeg",
+    "-loglevel",
+    "error",
+    "-i",
+    video,
+    "-ss",
+    String(seconds),
+    "-frames:v",
+    "1",
+    "-f",
+    "image2pipe",
+    "-vcodec",
+    "png",
+    "pipe:1",
+  ])
+
+  expect(frame.exitCode).toBe(0)
+
+  return [
+    ...(await sharp(frame.stdout)
+      .extract({ left, top, width: 1, height: 1 })
+      .removeAlpha()
+      .raw()
+      .toBuffer()),
+  ]
 }
 
 // Settle a run before asserting on how it failed: under `expect(run()).rejects`,
@@ -278,9 +308,9 @@ test("real proofs repeat the same steps and masked WebP screenshots", async () =
 
     const [open, change] = proof.steps
 
-    // The chapter card plays before the first action; the first result is held,
-    // then the second card plays and the click is highlighted before it lands.
-    expect(milliseconds(open!.at)).toBeGreaterThanOrEqual(pace.chapter)
+    // The first step starts on a blank page, so nothing delays it. Its result
+    // is held, then the second step's caption is read and the click is marked
+    // before it lands.
     expect(milliseconds(change!.at) - milliseconds(open!.at)).toBeGreaterThanOrEqual(
       pace.hold + pace.chapter + pace.action,
     )
@@ -316,30 +346,7 @@ test("real proofs repeat the same steps and masked WebP screenshots", async () =
         next ? milliseconds(next.at) / 1000 - 0.05 : Number.POSITIVE_INFINITY,
       )
 
-      const frame = await command([
-        "ffmpeg",
-        "-loglevel",
-        "error",
-        "-i",
-        join(first.directory, proof.video!),
-        "-ss",
-        String(sampleAt),
-        "-frames:v",
-        "1",
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        "png",
-        "pipe:1",
-      ])
-
-      expect(frame.exitCode).toBe(0)
-
-      const pixel = await sharp(frame.stdout)
-        .extract({ left: 1000, top: 50, width: 1, height: 1 })
-        .removeAlpha()
-        .raw()
-        .toBuffer()
+      const pixel = await videoPixel(join(first.directory, proof.video!), sampleAt, 1000, 50)
 
       expect(pixel[index === 0 ? 0 : 1]!).toBeGreaterThan(170)
       expect(pixel[index === 0 ? 1 : 0]!).toBeLessThan(50)
@@ -347,6 +354,107 @@ test("real proofs repeat the same steps and masked WebP screenshots", async () =
   } finally {
     await first.close()
     await second.close()
+  }
+}, 60_000)
+
+test("the recording follows the cursor, the caption and typing; screenshots show only the app", async () => {
+  const output = await temporary()
+  // Where the pointer lands on the panel, and a pixel inside the cursor drawn
+  // there; a pixel inside the caption, in the recording's lower left corner.
+  const point = { x: 640, y: 120 }
+  const inCursor = { left: point.x + 4, top: point.y + 9 }
+  const inCaption = { left: 22, top: 776 }
+
+  const rename = async (page: Page) => {
+    await typeInto(page.locator("#name"), "Ada")
+    expect(await page.locator("#name").inputValue()).toBe("Ada")
+    // One input event per character: typed, not filled.
+    expect(await page.locator("#name").getAttribute("data-inputs")).toBe("3")
+  }
+
+  const followed: Scenario = {
+    id: "followed",
+    actions: [
+      {
+        name: "open",
+        run: async (page) => {
+          await page.goto("/")
+        },
+      },
+      {
+        name: "point",
+        expected: "The panel is clicked",
+        run: async (page) => {
+          await page.locator("#panel").click({ position: point })
+        },
+      },
+      { name: "rename", run: rename },
+    ],
+  }
+
+  const plain: Scenario = {
+    id: "plain",
+    video: false,
+    actions: [
+      {
+        name: "rename",
+        run: async (page) => {
+          await page.goto("/")
+          await rename(page)
+        },
+      },
+    ],
+  }
+
+  try {
+    const result = await run({
+      ...browserOptions,
+      directory: output.directory,
+      scenarios: [followed, plain],
+      scenarioIds: [followed.id, plain.id],
+      launch: async () => fixture(),
+      pace,
+    })
+
+    if (result.outcome === "skipped") throw new Error("Integration tier requires a browser")
+
+    expect(result.manifest.scenarios.map((scenario) => scenario.outcome)).toEqual([
+      "passed",
+      "passed",
+    ])
+
+    const proof = result.manifest.scenarios[0]!
+    const [, pointed, renamed] = proof.steps
+    const video = join(output.directory, proof.video!)
+    const held = milliseconds(pointed!.at) / 1000 + 0.3
+
+    // While the step's result is held, the cursor rests where it clicked and
+    // the caption reports the outcome.
+    expect((await videoPixel(video, held, inCursor.left, inCursor.top))[0]!).toBeLessThan(90)
+    expect((await videoPixel(video, held, inCaption.left, inCaption.top))[0]!).toBeLessThan(110)
+
+    // The screenshot of that same state has neither: the panel and the page.
+    const screenshot = sharp(await readFile(join(output.directory, pointed!.screenshot)))
+
+    const pixel = async (at: { left: number; top: number }) => [
+      ...(await screenshot
+        .clone()
+        .extract({ ...at, width: 1, height: 1 })
+        .removeAlpha()
+        .raw()
+        .toBuffer()),
+    ]
+
+    expect(await pixel(inCursor)).toEqual([200, 20, 20])
+    expect(await pixel(inCaption)).toEqual([255, 255, 255])
+
+    // Typing is spaced out for the person watching: the previous result's
+    // hold, this step's caption, the click and one pause per character.
+    expect(milliseconds(renamed!.at) - milliseconds(pointed!.at)).toBeGreaterThanOrEqual(
+      pace.hold + pace.chapter + pace.action + 3 * pace.key,
+    )
+  } finally {
+    await output.close()
   }
 }, 60_000)
 
