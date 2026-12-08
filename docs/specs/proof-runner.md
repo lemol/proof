@@ -120,22 +120,43 @@ do not keep the command's event loop alive.
 Before each action, open a trace group and, when video is enabled, show
 its caption (its name, position and `expected`) in a corner of the
 recording for `pace.chapter`, with the page in view under it; a page that
-has not navigated yet is not waited on. A cursor travels to each input
-action for `pace.action` before it lands, and rests there. After the
-action resolves or throws, clear everything drawn for the recording
-(`page.hideHighlight()`: the caption, the cursor and the action marks
-live in the page), capture the masked screenshot and record its position
-in the video. Then put the cursor back, show the outcome in the caption
-and hold that state on the recording for `pace.hold`, so a person can
-follow each step. Playwright exposes no call that redraws its cursor
-before the next pointer action, so that one step goes through its
-internal `toImpl` connection: cosmetic, best effort, bounded by a
-second, and never a reason to fail a proof.
+has not navigated yet is not waited on. `pace.chapter: 0` means no
+caption at all. Each input action is marked and named for `pace.action`
+before it lands, and a cursor travels to a pointer action and rests there.
 
-`typeInto(locator, text)` is the visible counterpart of `locator.fill`:
-click the field, select its content, type one character every `pace.key`.
-The typing follows the click at once, with no second `pace.action` pause.
-It sends the same events without video, unpaced.
+After the action resolves or throws, remove everything drawn for the
+recording, all of which lives in the page: turn the action marks off
+first (`screencast.hideActions()`, which also stops Playwright drawing
+the cursor again on each new document), remove the caption, then clear
+Playwright's pane (`page.hideHighlight()`). An overlay call is always
+part of this, an empty one when there is no caption: it waits for the
+page's current document and for what Playwright had already queued on
+it, such as the cursor of a navigation that has just committed. These
+calls can resolve having cleared nothing, because Playwright skips a
+navigating frame and swallows the error. So ask the page, from an
+isolated world over CDP, whether the pane (`x-pw-glass`) is still there,
+and clear again until it is not. A page still decorated after `timeout`
+is an infrastructure failure, never a screenshot with a cursor in it.
+
+Then capture the masked screenshot and record its position in the video,
+turn the marks back on, put the cursor back where it rested, show the
+outcome in the caption and hold that state on the recording for
+`pace.hold`, so a person can follow each step. Reading the cursor's
+resting point and drawing it before the next pointer action have no
+public call, so they go through Playwright's internal `toImpl`
+connection: cosmetic, best effort, bounded by a second. Every call that
+only dresses the recording (captions, marks, the cursor) is bounded by
+`timeout`, since Playwright gives them none, and its failure is never
+the proof's.
+
+`typeInto(locator, text)` is the visible counterpart of `locator.fill`
+for text fields: click the field, select its content, type one character
+every `pace.key`. The typing follows the click at once, with no second
+`pace.action` pause. It refuses, before clicking, an element typing would
+not change: anything but an enabled, writable text-like input, textarea
+or editable element. Without video it is unpaced and sends the same
+pointer, focus, key and input events; `select` and `selectionchange`
+depend on timing and can differ.
 
 Close trace groups even after failure. Finalize video and trace before
 publishing a manifest.

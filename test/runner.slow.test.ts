@@ -370,6 +370,10 @@ test("the recording follows the cursor, the caption and typing; screenshots show
     expect(await page.locator("#name").inputValue()).toBe("Ada")
     // One input event per character: typed, not filled.
     expect(await page.locator("#name").getAttribute("data-inputs")).toBe("3")
+    // An element typing would not change is refused, not silently skipped.
+    expect(
+      await typeInto(page.locator("#panel"), "Ada").catch((cause: unknown) => String(cause)),
+    ).toContain("a <div> is not a text field")
   }
 
   const followed: Scenario = {
@@ -454,6 +458,189 @@ test("the recording follows the cursor, the caption and typing; screenshots show
       pace.hold + pace.chapter + pace.action + 3 * pace.key,
     )
   } finally {
+    await output.close()
+  }
+}, 60_000)
+
+test("a navigation an action did not wait for cannot put the cursor in its screenshot", async () => {
+  // The pointer rests on the panel, which is the same red on every page here.
+  const point = { x: 640, y: 120 }
+  const inCursor = { left: point.x + 4, top: point.y + 9 }
+
+  const leaving = (leave: (page: Page) => Promise<unknown>): Scenario => ({
+    id: "leaving",
+    actions: [
+      {
+        name: "point",
+        run: async (page) => {
+          await page.goto("/")
+          await page.locator("#panel").click({ position: point })
+        },
+      },
+      {
+        name: "leave",
+        run: async (page) => {
+          await leave(page)
+        },
+      },
+    ],
+  })
+
+  const cases = [
+    // Playwright draws its cursor again on each new document.
+    {
+      pace,
+      leave: async (page: Page) => {
+        await page.locator("#next").focus()
+        await page.keyboard.press("Enter")
+      },
+    },
+    // With no caption to remove, nothing waits for the new document.
+    {
+      pace: { ...pace, chapter: 0 },
+      leave: (page: Page) => page.goto("/next", { waitUntil: "commit" }),
+    },
+  ]
+
+  for (const { pace, leave } of cases) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const output = await temporary()
+
+      try {
+        const result = await run({
+          ...browserOptions,
+          directory: output.directory,
+          scenarios: [leaving(leave)],
+          scenarioIds: ["leaving"],
+          launch: async () => fixture(),
+          pace,
+        })
+
+        if (result.outcome === "skipped") throw new Error("Integration tier requires a browser")
+
+        expect(result.outcome).toBe("passed")
+
+        const left = result.manifest.scenarios[0]!.steps[1]!
+        const pixel = await sharp(await readFile(join(output.directory, left.screenshot)))
+          .extract({ ...inCursor, width: 1, height: 1 })
+          .removeAlpha()
+          .raw()
+          .toBuffer()
+
+        expect([...pixel]).toEqual([200, 20, 20])
+      } finally {
+        await output.close()
+      }
+    }
+  }
+}, 120_000)
+
+test("a recording with every pace turned off still keeps a failed step's evidence", async () => {
+  const output = await temporary()
+  const unpaced: Scenario = {
+    id: "unpaced",
+    actions: [
+      {
+        name: "point",
+        run: async (page) => {
+          await page.goto("/")
+          await page.locator("#panel").click({ position: { x: 640, y: 120 } })
+        },
+      },
+      {
+        name: "reject",
+        expected: "The item exists",
+        run: async (page) => {
+          await page.locator("#change").click()
+
+          throw new Error("Item was absent")
+        },
+      },
+    ],
+  }
+
+  try {
+    const result = await run({
+      ...browserOptions,
+      directory: output.directory,
+      scenarios: [unpaced],
+      scenarioIds: [unpaced.id],
+      launch: async () => fixture(),
+      pace: { chapter: 0, action: 0, hold: 0, key: 0 },
+    })
+
+    if (result.outcome === "skipped") throw new Error("Integration tier requires a browser")
+
+    expect(result.outcome).toBe("failed")
+
+    const proof = result.manifest.scenarios[0]!
+
+    expect(proof.steps.map((step) => step.outcome)).toEqual(["passed", "failed"])
+    expect(proof.steps[1]).toMatchObject({ error: "Item was absent" })
+
+    // The failed step's screenshot shows what the action had done.
+    const pixel = await sharp(await readFile(join(output.directory, proof.steps[1]!.screenshot)))
+      .extract({ left: 1000, top: 50, width: 1, height: 1 })
+      .removeAlpha()
+      .raw()
+      .toBuffer()
+
+    expect([...pixel]).toEqual([20, 200, 20])
+    expect((await readFile(join(output.directory, proof.video!))).length).toBeGreaterThan(100)
+  } finally {
+    await output.close()
+  }
+}, 60_000)
+
+test("a recorded step whose page stops answering rejects within the timeout", async () => {
+  const output = await temporary()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stalled: Scenario = {
+    id: "stalled",
+    actions: [
+      {
+        name: "open",
+        run: async (page) => {
+          await page.goto("/")
+        },
+      },
+      {
+        name: "hang",
+        expected: "The next page opens",
+        run: async (page) => {
+          await page.locator("#hang").click()
+          await page.locator("#never").waitFor()
+        },
+      },
+    ],
+  }
+
+  const proof = rejection(
+    run({
+      ...browserOptions,
+      directory: output.directory,
+      scenarios: [stalled],
+      scenarioIds: [stalled.id],
+      launch: async () => fixture(),
+      pace,
+      timeout: 2000,
+    }),
+  )
+
+  try {
+    // The action waits `timeout`, clearing the recording's marks may wait it
+    // again, and so may the screenshot.
+    const cause = await Promise.race([
+      proof,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("capture hung on a stalled page")), 20_000)
+      }),
+    ])
+
+    expect(cause).toBeInstanceOf(Error)
+    expect(existsSync(join(output.directory, "manifest.json"))).toBe(false)
+  } finally {
+    clearTimeout(timer)
     await output.close()
   }
 }, 60_000)

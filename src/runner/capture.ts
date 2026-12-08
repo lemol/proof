@@ -6,7 +6,8 @@ import type { ScenarioProof, StepProof } from "../manifest"
 import { caption, type Caption } from "./caption"
 import { writeChapters } from "./chapters"
 import type { Configuration } from "./config"
-import { restoreCursor } from "./cursor"
+import { cursorPoint, restoreCursor } from "./cursor"
+import { cosmetic, decorated, undecorate } from "./decorations"
 import { combineErrors, diagnostic } from "./errors"
 import { awaitFirstFrame, frameOrigin } from "./first-frame"
 import { renderFrame } from "./render"
@@ -44,6 +45,14 @@ export const captureScenario = async (
   const cues: { action: string; end: number }[] = []
   const recorded = scenario.video !== false
   const captioned = recorded && config.pace.chapter > 0
+  // Before each click, fill and key press lands, its target is marked and a
+  // cursor travels to a pointer action, so a person watching sees where it acts.
+  const annotations = {
+    duration: config.pace.action,
+    cursor: "pointer",
+    style: decorations,
+  } as const
+
   let primary: { error: unknown } | undefined
   let origin = performance.now()
 
@@ -96,14 +105,6 @@ export const captureScenario = async (
         await session.detach()
       }
 
-      // Before each click, fill and key press lands, a cursor travels to it
-      // and its target is marked, so a person watching sees where it acts.
-      const annotations = {
-        duration: config.pace.action,
-        cursor: "pointer",
-        style: decorations,
-      } as const
-
       if (config.pace.action > 0) await page.screencast.showActions(annotations)
 
       setRecording(page, {
@@ -128,13 +129,26 @@ export const captureScenario = async (
     cleanups.push(() => context.tracing.stop({ path: join(folder, "trace.zip") }))
 
     // One caption at a time; the next one is drawn before the last is removed.
+    // Playwright gives these calls no timeout, and a page that is navigating
+    // or busy can keep them waiting, so each is bounded.
     let shown: { dispose: () => Promise<void> } | undefined
 
     const show = async (step: Caption) => {
-      const next = await page.screencast.showOverlay(caption(step))
+      const deadline = performance.now() + config.timeout
+      const previous = shown
+      const drawing = page.screencast.showOverlay(caption(step))
+      let drawn: typeof shown
 
-      await shown?.dispose()
-      shown = next
+      await cosmetic(async () => {
+        drawn = await drawing
+      }, deadline)
+
+      shown = drawn
+
+      // A caption drawn too late is removed as soon as it arrives.
+      if (!drawn) void drawing.then((late) => late.dispose()).catch(() => {})
+
+      if (previous) await cosmetic(() => previous.dispose(), deadline)
     }
 
     for (const [index, action] of scenario.actions.entries()) {
@@ -167,10 +181,32 @@ export const captureScenario = async (
 
         // The caption, the cursor and the action marks are drawn in the page.
         // Clear them all, so the screenshot shows the app and nothing else.
+        const rest = recorded ? cursorPoint(page) : undefined
+
         if (recorded) {
-          await shown?.dispose()
+          const current = shown
+
           shown = undefined
-          await page.hideHighlight()
+
+          await undecorate({
+            clear: [
+              // First, so that Playwright stops drawing the cursor again on
+              // each document a navigation brings.
+              () => page.screencast.hideActions(),
+              // An overlay call waits for the page's current document and
+              // for what Playwright had already queued on it, such as the
+              // cursor of a navigation that has just committed.
+              () =>
+                current
+                  ? current.dispose()
+                  : page.screencast.showOverlay("").then((overlay) => overlay.dispose()),
+              () => page.hideHighlight(),
+            ],
+            again: () => page.hideHighlight(),
+            present: (timeout) => decorated(page, timeout),
+            closed: () => page.isClosed(),
+            timeout: config.timeout,
+          })
         }
 
         const screenshot = `${prefix}/step-${String(index + 1).padStart(3, "0")}.webp`
@@ -205,7 +241,12 @@ export const captureScenario = async (
         })
 
         if (recorded) {
-          if (config.pace.action > 0) await restoreCursor(page, Math.min(config.timeout, 1000))
+          if (config.pace.action > 0) {
+            const deadline = performance.now() + Math.min(config.timeout, 1000)
+
+            await cosmetic(() => page.screencast.showActions(annotations), deadline)
+            await restoreCursor(page, rest, Math.max(1, deadline - performance.now()))
+          }
 
           if (captioned) {
             await show({

@@ -18,7 +18,7 @@ bun add 'git+https://github.com/lemol/proof.git#proof@0.3.0'
 bun add effect@4.0.0 playwright@1.64.0
 ```
 
-Requires Bun ≥1.4.2, Effect exactly 4.0.0 and Playwright ≥1.64.0, <2.
+Requires Bun ≥1.4.4, Effect exactly 4.0.0 and Playwright ≥1.64.0, <2.
 Playwright is a peer; projects use their own installed version. Screenshot
 conversion uses sharp's native binaries on its supported platforms.
 
@@ -155,7 +155,7 @@ without importing any of these exports.
 | `deviceScaleFactor`, `colorScheme` | Defaults `1`, `light` |
 | `timeout` | Playwright operation/navigation timeout in milliseconds, default `10000` |
 | `closeTimeout` | Browser close deadline in milliseconds, default `30000`; a live browser is then killed, with another `closeTimeout` to confirm its exit |
-| `pace` | Recording pace in milliseconds, so a person can follow the video: `chapter` is the time to read a step's caption before its action runs, `action` is the time the cursor travels to each click, fill or key press before it lands, `hold` keeps each step's captured state on screen, `key` separates the characters `typeInto` types. Defaults `{ chapter: 800, action: 800, hold: 1000, key: 60 }`; `0` turns a part off. Scenarios without video are not paced |
+| `pace` | Recording pace in milliseconds, so a person can follow the video: `chapter` is the time to read a step's caption before its action runs, `action` is the pause before each click, fill or key press lands, while its target is marked and the cursor travels to a pointer action, `hold` keeps each step's captured state on screen, `key` separates the characters `typeInto` types. Defaults `{ chapter: 800, action: 800, hold: 1000, key: 60 }`. `0` turns a part off: `chapter: 0` removes the caption altogether, its outcome included, and `action: 0` removes the cursor and the marks. Scenarios without video are not paced |
 | Scenario `masks` | CSS selectors masked in screenshots |
 | Scenario `video` | Defaults to `true`; `false` omits video and chapters |
 
@@ -169,17 +169,22 @@ as it does it, in real time:
   them. The caption then reports the outcome during the hold: `✓` for a passed
   step, `✕` and the error for a failed one. The first step's read time is skipped
   while the page is still blank.
-- **Cursor.** A mouse pointer travels to each click, hover or tap along an eased
-  path, for `pace.action` milliseconds, and rests where it landed between
-  actions, between steps and across navigations. The action's target is outlined
-  and Playwright's name for the action (`Click getByRole('button', …)`,
-  `Press Enter`) shows in the upper right corner; both fade out as it lands.
+- **Cursor.** Before a click, hover or tap lands, a mouse pointer travels to it
+  along an eased path, in at most 400 ms of the `pace.action` pause. It rests
+  where it landed between actions, between steps and across navigations. Every
+  input action, pointer or keyboard, has its target outlined and Playwright's
+  name for it (`Click getByRole('button', …)`, `Press Enter`) in the upper right
+  corner; both fade out as it lands. A fill or a key press moves no pointer.
 - **Typing.** `locator.fill` sets a value in one step, so its text appears from
-  nowhere. `typeInto(locator, text)` replaces a field's content the way a person
-  does: it clicks the field, so the cursor travels to it, selects what the field
-  holds and types the text one character at a time, `pace.key` milliseconds
-  apart. Empty text clears the field. It sends the app the same events in a
-  scenario without video, with no delay.
+  nowhere. `typeInto(locator, text)` replaces a text field's content the way a
+  person does: it clicks the field, so the cursor travels to it, selects what the
+  field holds and types the text one character at a time, `pace.key` milliseconds
+  apart. Empty text clears the field. The locator must be the field itself: a
+  text-like `<input>`, a `<textarea>` or an editable element, enabled and not
+  read-only. Anything else, such as a label, a wrapper or a date input, rejects
+  before the click; use `fill` there. Without video nothing is paced and the app
+  receives the same pointer, focus, key and input events; `select` and
+  `selectionchange`, which depend on timing, can differ in number and order.
 
 ```ts
 import { typeInto, type Action } from "@lemol/proof"
@@ -195,14 +200,27 @@ const rename: Action = {
 }
 ```
 
-All of this is drawn over the page for the recording only. Before a step's
-screenshot proof clears it, so a screenshot shows the app and nothing else; the
-cursor and the caption return for the hold. Putting the cursor back between
-steps uses Playwright's internal `toImpl` connection (verified on 1.64 and
-1.65), best effort: if that layout changes, the cursor is absent from the video
-from a step's screenshot until the next pointer action, and nothing else
-changes. Playwright draws these decorations with inline styles, which a page's
-strict `style-src` policy can block.
+All of this is drawn in the page, for the recording only, so before a step's
+screenshot proof removes it: it turns the action marks off, which also stops
+Playwright from drawing the cursor again on a document a navigation brings,
+removes the caption and clears Playwright's pane with `page.hideHighlight()`.
+Those calls can resolve without having cleared anything, on a page that is
+navigating for one, so proof then asks the page whether the pane (`x-pw-glass`
+on 1.64 and 1.65) is gone and clears again until it is. A page still decorated
+after `timeout` rejects the proof: a screenshot carrying the cursor would not be
+evidence of the app. That `hideHighlight()` removes the cursor and the caption
+is how Playwright 1.64 and 1.65 behave, not something its documentation
+promises; the browser tests check it on the supported floor.
+
+After the screenshot the cursor and the caption return for the hold. Playwright
+has no public call to read where its cursor rests or to draw it before the next
+pointer action, so that goes through its internal `toImpl` connection (verified
+on 1.64 and 1.65), best effort: if that layout changes, the cursor is absent
+from the video from a step's screenshot until the next pointer action, which
+then appears at its target instead of travelling there, and nothing else changes. Calls that
+only dress the recording never wait past `timeout` and never fail a proof.
+Playwright draws these decorations with inline styles, which a page's strict
+`style-src` policy can block.
 
 Screenshots disable animations, hide carets and use CSS pixel resolution. Actions
 own readiness waits and fixture data; fixed browser time cannot make a live server,
