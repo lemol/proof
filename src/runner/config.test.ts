@@ -103,6 +103,44 @@ test("bounds the browser release at 30 seconds by default, and only positively",
   }
 })
 
+test("the cursor is orange and twice its stock size unless the project styles it", () => {
+  const options = { launch, scenarios, directory: "/out", scenarioIds: ["a"] }
+
+  expect(configure(options, {}).cursor).toEqual({
+    color: "#d97757",
+    outline: "#ffffff",
+    size: 2,
+    style: "",
+    arrow: "",
+  })
+  expect(
+    configure(
+      { ...options, cursor: { color: "rebeccapurple", size: 1.5, style: "opacity: .8" } },
+      {},
+    ).cursor,
+  ).toEqual({
+    color: "rebeccapurple",
+    outline: "#ffffff",
+    size: 1.5,
+    style: "opacity: .8",
+    arrow: "",
+  })
+})
+
+test("rejects a cursor size that is not positive, and CSS that would leave its rule", () => {
+  const options = { launch, scenarios, directory: "/out", scenarioIds: ["a"] }
+
+  for (const size of [0, -1, NaN, Infinity]) {
+    expect(() => configure({ ...options, cursor: { size } }, {})).toThrow()
+  }
+
+  expect(() => configure({ ...options, cursor: { color: " " } }, {})).toThrow()
+  expect(() => configure({ ...options, cursor: { color: "red; opacity: 0" } }, {})).toThrow()
+  expect(() => configure({ ...options, cursor: { outline: "red} body{" } }, {})).toThrow()
+  expect(() => configure({ ...options, cursor: { style: "} body { display: none" } }, {})).toThrow()
+  expect(() => configure({ ...options, cursor: { arrow: "</style>" } }, {})).toThrow()
+})
+
 test("rejects negative or fractional pacing", () => {
   const options = { launch, scenarios, directory: "/out", scenarioIds: ["a"] }
 

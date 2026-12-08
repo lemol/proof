@@ -42,6 +42,13 @@ export interface RunOptions {
     readonly hold?: number
     readonly key?: number
   }
+  readonly cursor?: {
+    readonly color?: string
+    readonly outline?: string
+    readonly size?: number
+    readonly style?: string
+    readonly arrow?: string
+  }
 }
 
 export type RunResult =

@@ -17,6 +17,17 @@ const Pace = Schema.Struct({
   key: Milliseconds,
 })
 
+// Text placed inside one CSS rule: it cannot close the rule or the style sheet.
+const Declarations = Schema.String.check(Schema.isPattern(/^[^{}<]*$/u))
+const Color = Text.check(Schema.isPattern(/^[^{}<;]*$/u))
+const Cursor = Schema.Struct({
+  color: Color,
+  outline: Color,
+  size: Positive,
+  style: Declarations,
+  arrow: Declarations,
+})
+
 const Definitions = Schema.Array(
   Schema.Struct({
     id: Text,
@@ -100,6 +111,14 @@ export const configure = (
       hold: 1000,
       key: 60,
       ...options.pace,
+    }),
+    cursor: Schema.decodeUnknownSync(Cursor)({
+      color: "#d97757",
+      outline: "#ffffff",
+      size: 2,
+      style: "",
+      arrow: "",
+      ...options.cursor,
     }),
   }
 }

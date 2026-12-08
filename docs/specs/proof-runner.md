@@ -149,6 +149,25 @@ only dresses the recording (captions, marks, the cursor) is bounded by
 `timeout`, since Playwright gives them none, and its failure is never
 the proof's.
 
+The cursor's look is the project's: `cursor` gives a color, an outline
+color, a size as a multiple of Playwright's 14 by 21 px arrow, and free
+CSS declarations for the cursor element (`style`) and the arrow's SVG
+path (`arrow`). Playwright's `showActions` takes `cursor: "pointer"` or
+`"none"` and styles only the click mark, the outline and the title, so
+proof builds one style sheet from the option and adds it inside
+Playwright's pane. The pane's shadow root is closed, and Playwright
+builds a new pane on each document and after each clearing, so a CDP
+session with the DOM domain enabled watches the document's top-level
+elements, which does see that root, and styles each `x-pw-glass` as it
+appears. The rules use `:host x-pw-action-cursor`, which outranks
+Playwright's own rule and the arrow's presentation attributes without
+`!important`, and put the project's declarations last. The values are
+rejected at configuration when they could leave their rule (`{`, `}`,
+`<`, and `;` in a color). The style sheet lives in the pane, so clearing
+the pane before a screenshot removes it too. Cosmetic and best effort:
+bounded at start, never an error, and Playwright's stock arrow is the
+fallback.
+
 `typeInto(locator, text)` is the visible counterpart of `locator.fill`
 for text fields: click the field, select its content, type one character
 every `pace.key`. The typing follows the click at once, with no second

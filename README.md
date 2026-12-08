@@ -156,6 +156,7 @@ without importing any of these exports.
 | `timeout` | Playwright operation/navigation timeout in milliseconds, default `10000` |
 | `closeTimeout` | Browser close deadline in milliseconds, default `30000`; a live browser is then killed, with another `closeTimeout` to confirm its exit |
 | `pace` | Recording pace in milliseconds, so a person can follow the video: `chapter` is the time to read a step's caption before its action runs, `action` is the pause before each click, fill or key press lands, while its target is marked and the cursor travels to a pointer action, `hold` keeps each step's captured state on screen, `key` separates the characters `typeInto` types. Defaults `{ chapter: 800, action: 800, hold: 1000, key: 60 }`. `0` turns a part off: `chapter: 0` removes the caption altogether, its outcome included, and `action: 0` removes the cursor and the marks. Scenarios without video are not paced |
+| `cursor` | The look of the recording's mouse pointer: `color` and `outline` are CSS colors, `size` multiplies the stock 14 by 21 px arrow, `style` and `arrow` are CSS declarations for the cursor element and for the arrow's SVG path. Defaults `{ color: "#d97757", outline: "#ffffff", size: 2, style: "", arrow: "" }` |
 | Scenario `masks` | CSS selectors masked in screenshots |
 | Scenario `video` | Defaults to `true`; `false` omits video and chapters |
 
@@ -175,6 +176,8 @@ as it does it, in real time:
   input action, pointer or keyboard, has its target outlined and Playwright's
   name for it (`Click getByRole('button', …)`, `Press Enter`) in the upper right
   corner; both fade out as it lands. A fill or a key press moves no pointer.
+  The pointer is an orange arrow twice the stock size, so it is easy to find,
+  and `cursor` changes that (see below).
 - **Typing.** `locator.fill` sets a value in one step, so its text appears from
   nowhere. `typeInto(locator, text)` replaces a text field's content the way a
   person does: it clicks the field, so the cursor travels to it, selects what the
@@ -199,6 +202,33 @@ const rename: Action = {
   },
 }
 ```
+
+`cursor` sets the pointer's look. `color`, `outline` and `size` cover the usual
+changes; `style` and `arrow` take any CSS declarations, for the cursor element
+and for the arrow inside it, and are applied last, so they win over the rest:
+
+```ts
+// A larger blue arrow with a glow.
+cursor: { color: "#1f6feb", outline: "#000", size: 3, style: "filter: drop-shadow(0 0 6px #1f6feb)" }
+
+// A translucent dot centred on the action point, in place of the arrow.
+cursor: {
+  arrow: "display: none",
+  style:
+    "width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; " +
+    "background: rgba(217, 119, 87, .55); border: 2px solid #d97757; box-sizing: border-box; filter: none",
+}
+```
+
+The element's top left corner is the action point, which is the arrow's tip;
+another shape moves itself there with a margin, as the dot does. A declaration
+cannot contain `{`, `}` or `<`. Playwright itself offers this pointer as it is
+or not at all, so proof adds a style sheet to the pane Playwright draws it in,
+each time Playwright builds one: on a new document and after each screenshot.
+That relies on the pane's internal element names (`x-pw-glass`,
+`x-pw-action-cursor`, verified on 1.64 and 1.65) and is best effort: where they
+differ the pointer keeps Playwright's small black arrow, and a frame can show
+that arrow before a new pane is styled.
 
 All of this is drawn in the page, for the recording only, so before a step's
 screenshot proof removes it: it turns the action marks off, which also stops

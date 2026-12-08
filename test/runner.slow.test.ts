@@ -363,6 +363,8 @@ test("the recording follows the cursor, the caption and typing; screenshots show
   // there; a pixel inside the caption, in the recording's lower left corner.
   const point = { x: 640, y: 120 }
   const inCursor = { left: point.x + 4, top: point.y + 9 }
+  // Inside the arrow only at twice its stock size, which ends 21 px down.
+  const inLargeCursor = { left: point.x + 8, top: point.y + 24 }
   const inCaption = { left: 22, top: 776 }
 
   const rename = async (page: Page) => {
@@ -418,6 +420,7 @@ test("the recording follows the cursor, the caption and typing; screenshots show
       scenarioIds: [followed.id, plain.id],
       launch: async () => fixture(),
       pace,
+      cursor: { color: "rgb(0, 0, 255)", size: 2 },
     })
 
     if (result.outcome === "skipped") throw new Error("Integration tier requires a browser")
@@ -434,7 +437,15 @@ test("the recording follows the cursor, the caption and typing; screenshots show
 
     // While the step's result is held, the cursor rests where it clicked and
     // the caption reports the outcome.
-    expect((await videoPixel(video, held, inCursor.left, inCursor.top))[0]!).toBeLessThan(90)
+    // It has the project's color and size, on the pane Playwright drew anew
+    // after the screenshot.
+    for (const at of [inCursor, inLargeCursor]) {
+      const [red, , blue] = await videoPixel(video, held, at.left, at.top)
+
+      expect(red!).toBeLessThan(90)
+      expect(blue!).toBeGreaterThan(170)
+    }
+
     expect((await videoPixel(video, held, inCaption.left, inCaption.top))[0]!).toBeLessThan(110)
 
     // The screenshot of that same state has neither: the panel and the page.
@@ -450,6 +461,7 @@ test("the recording follows the cursor, the caption and typing; screenshots show
     ]
 
     expect(await pixel(inCursor)).toEqual([200, 20, 20])
+    expect(await pixel(inLargeCursor)).toEqual([200, 20, 20])
     expect(await pixel(inCaption)).toEqual([255, 255, 255])
 
     // Typing is spaced out for the person watching: the previous result's

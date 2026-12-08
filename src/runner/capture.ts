@@ -6,7 +6,7 @@ import type { ScenarioProof, StepProof } from "../manifest"
 import { caption, type Caption } from "./caption"
 import { writeChapters } from "./chapters"
 import type { Configuration } from "./config"
-import { cursorPoint, restoreCursor } from "./cursor"
+import { cursorCss, cursorPoint, followCursor, restoreCursor } from "./cursor"
 import { cosmetic, decorated, undecorate } from "./decorations"
 import { combineErrors, diagnostic } from "./errors"
 import { awaitFirstFrame, frameOrigin } from "./first-frame"
@@ -105,7 +105,20 @@ export const captureScenario = async (
         await session.detach()
       }
 
-      if (config.pace.action > 0) await page.screencast.showActions(annotations)
+      if (config.pace.action > 0) {
+        await page.screencast.showActions(annotations)
+
+        // The cursor takes the project's look wherever Playwright draws it.
+        let unfollow = () => {}
+
+        cleanups.push(async () => unfollow())
+        await cosmetic(
+          async () => {
+            unfollow = await followCursor(page, cursorCss(config.cursor))
+          },
+          performance.now() + Math.min(config.timeout, 1000),
+        )
+      }
 
       setRecording(page, {
         key: config.pace.key,
